@@ -1,9 +1,19 @@
-import { SHEETS, TUF_TOPIC_LINKS, openUrl } from "./data/tuf-links.js?v=4";
-import { PHASE1_TOPICS, PHASE1_SUBJECTS, PHASE1_CURRICULUM, PRIORITY_LABELS } from "./data/syllabus-phase1.js?v=4";
-import { PHASE2_TOPICS, PHASE2_SUBJECTS } from "./data/syllabus-phase2.js?v=4";
-import { IMPORTANCE_GUIDE } from "./data/importance-guide.js?v=4";
-import { QUIZ_BANK } from "./data/quiz-bank.js?v=4";
-import { PLAYLIST_URL, PLAYLIST_VIDEOS, TOPIC_VIDEOS } from "./data/video-links.js?v=4";
+import { SHEETS, TUF_TOPIC_LINKS, openUrl } from "./data/tuf-links.js?v=5";
+import { PHASE1_TOPICS, PHASE1_SUBJECTS, PHASE1_CURRICULUM, PRIORITY_LABELS } from "./data/syllabus-phase1.js?v=5";
+import { PHASE2_TOPICS, PHASE2_SUBJECTS } from "./data/syllabus-phase2.js?v=5";
+import { IMPORTANCE_GUIDE } from "./data/importance-guide.js?v=5";
+import { QUIZ_BANK } from "./data/quiz-bank.js?v=5";
+import { PLAYLIST_URL, PLAYLIST_VIDEOS, TOPIC_VIDEOS } from "./data/video-links.js?v=5";
+import {
+  TREE_SPECIES,
+  POMODORO_PRESETS,
+  BREAK_PRESETS,
+  stageForProgress,
+  renderTreeSvg,
+  playForestChime,
+  dhakaISODate,
+  computeForestAnalytics,
+} from "./data/forest.js?v=5";
 
 const STORAGE_KEY = "prep-research-studio.v1";
 const INTERVALS = [1, 7, 21, 45];
@@ -57,6 +67,7 @@ const TRACK_BADGES = {
 const PAGE_TITLES = {
   topics: "Syllabus Hub",
   planner: "Planly Sprints",
+  focus: "Focus Forest",
   guide: "What Matters Most",
   review: "Review Queue",
   resources: "Resources Hub",
@@ -177,6 +188,48 @@ function defaultPlan() {
   };
 }
 
+function defaultForestPrefs() {
+  return {
+    species: "pine",
+    focusMinutes: 25,
+    monthOffset: 0,
+    meadowScope: "week",
+    investScope: "week",
+  };
+}
+
+function sanitizeSessions(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(s => s && typeof s === "object")
+    .map(s => ({
+      id: typeof s.id === "string" ? s.id.slice(0, 64) : `s_${Math.random().toString(36).slice(2, 10)}`,
+      ts: Number.isFinite(s.ts) ? s.ts : Date.now(),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(s.date || "") ? s.date : dhakaISODate(s.ts || Date.now()),
+      topicId: typeof s.topicId === "string" && TOPIC_MAP.has(s.topicId) ? s.topicId : null,
+      minutes: Number.isFinite(s.minutes) ? Math.max(0, Math.round(s.minutes)) : 0,
+      species: Object.hasOwn(TREE_SPECIES, s.species) ? s.species : "pine",
+      status: ["planted", "withered", "logged", "active"].includes(s.status) ? s.status : "logged",
+    }))
+    .slice(-3000);
+}
+
+function sanitizeForestPrefs(raw) {
+  const base = defaultForestPrefs();
+  if (!raw || typeof raw !== "object") return base;
+  return {
+    species: Object.hasOwn(TREE_SPECIES, raw.species) ? raw.species : base.species,
+    focusMinutes: Number.isInteger(raw.focusMinutes) && raw.focusMinutes >= 5 && raw.focusMinutes <= 180
+      ? raw.focusMinutes
+      : base.focusMinutes,
+    monthOffset: Number.isInteger(raw.monthOffset) && raw.monthOffset >= -36 && raw.monthOffset <= 12
+      ? raw.monthOffset
+      : 0,
+    meadowScope: raw.meadowScope === "month" ? "month" : "week",
+    investScope: ["week", "month", "total"].includes(raw.investScope) ? raw.investScope : "week",
+  };
+}
+
 function loadStore() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
@@ -184,9 +237,47 @@ function loadStore() {
     const plan = sanitizePlan(raw.plan || {});
     const activePhase = raw.activePhase === "phase2" ? "phase2" : "phase1";
     const generalMinutes = Number.isFinite(raw.generalMinutes) ? Math.max(0, Math.round(raw.generalMinutes)) : 0;
-    return { progress, plan, activePhase, generalMinutes };
+    const sessions = sanitizeSessions(raw.sessions || []);
+    const forestPrefs = sanitizeForestPrefs(raw.forestPrefs || {});
+
+    // Migrate any pre-existing per-topic/general minutes if sessions is empty
+    if (!sessions.length) {
+      const today = dhakaISODate();
+      for (const [tid, rec] of Object.entries(progress)) {
+        if (rec.minutes > 0) {
+          sessions.push({
+            id: `mig_${tid}`,
+            ts: Date.now(),
+            date: today,
+            topicId: tid,
+            minutes: rec.minutes,
+            species: "pine",
+            status: "logged",
+          });
+        }
+      }
+      if (generalMinutes > 0) {
+        sessions.push({
+          id: "mig_general",
+          ts: Date.now(),
+          date: today,
+          topicId: null,
+          minutes: generalMinutes,
+          species: "pine",
+          status: "logged",
+        });
+      }
+    }
+    return { progress, plan, activePhase, generalMinutes, sessions, forestPrefs };
   } catch {
-    return { progress: {}, plan: defaultPlan(), activePhase: "phase1", generalMinutes: 0 };
+    return {
+      progress: {},
+      plan: defaultPlan(),
+      activePhase: "phase1",
+      generalMinutes: 0,
+      sessions: [],
+      forestPrefs: defaultForestPrefs(),
+    };
   }
 }
 
@@ -237,12 +328,16 @@ let activeModalTopicId = null;
 let quizSession = null;
 let noticeTimeout = null;
 
-// Focus Timer Runtime State
+// Forest Pomodoro Runtime State
 const timer = {
   running: false,
+  mode: "focus", // "focus" | "short-break" | "long-break"
   topicId: null,
-  elapsedSeconds: 0,
+  targetSeconds: (store.forestPrefs?.focusMinutes || 25) * 60,
+  remainingSeconds: (store.forestPrefs?.focusMinutes || 25) * 60,
   unbankedSeconds: 0,
+  activeSessionId: null,
+  cycleCount: 0,
   intervalId: null,
 };
 
@@ -509,6 +604,14 @@ function updateChrome(view, track) {
   todayBadge.hidden = remToday === 0;
   todayBadge.textContent = `${remToday} today`;
 
+  // Planted trees badge
+  const plantedCount = (store.sessions || []).filter(s => s.status === "planted").length;
+  const treesBadge = document.querySelector("#trees-badge");
+  if (treesBadge) {
+    treesBadge.hidden = plantedCount === 0;
+    treesBadge.textContent = `${plantedCount} 🌲`;
+  }
+
   // Sidebar tracks for active phase
   const trackNav = document.querySelector("#sidebar-tracks");
   trackNav.innerHTML =
@@ -575,6 +678,7 @@ function renderTopicRow(topic, { reviewing = false } = {}) {
                 }
                 ${quickVideoHtml}
                 ${quickAltHtml}
+                <button type="button" class="pomodoro-chip-btn" data-focus-topic="${topic.id}" title="Start a Forest Pomodoro session on this topic">🌱 Pomodoro</button>
                 <button type="button" class="text-button" data-open-topic="${topic.id}">Details</button>`
           }
           <button type="button" class="button quiz-button" data-open-quiz="${topic.id}">${escapeHtml(quizText)}</button>
@@ -825,20 +929,19 @@ function renderPlannerView() {
         }
       </div>
 
-      <div class="focus-timer-panel">
+      <div class="focus-timer-panel" style="background:linear-gradient(150deg,#0c261c,#16402e)">
         <div>
-          <p class="hero-kicker">Honest Study Time Tracker</p>
-          <h2 style="margin:0;font-size:1.15rem">${activeTimerTopic ? escapeHtml(activeTimerTopic.title) : "General Study Session"}</h2>
-          <div class="focus-clock" id="planner-clock">${formatClock(timer.elapsedSeconds)}</div>
-          <p style="margin:0;font-size:0.82rem;color:#cbd5e1">
-            Total logged overall: <strong>${formatDuration(totalStudiedMinutes())}</strong>
-            ${activeTimerTopic ? ` · On this topic: <strong>${formatDuration(getRecord(activeTimerTopic.id).minutes)}</strong>` : ""}
+          <p class="hero-kicker">🌲 Forest Pomodoro Companion</p>
+          <h2 style="margin:0;font-size:1.12rem">${activeTimerTopic ? escapeHtml(activeTimerTopic.title) : "Select any topic or plant a general tree"}</h2>
+          <div class="focus-clock" id="planner-clock">${formatClock(timer.remainingSeconds)}</div>
+          <p style="margin:0;font-size:0.82rem;color:#bbf7d0">
+            Total studied: <strong>${formatDuration(totalStudiedMinutes())}</strong>
+            · Planted trees: <strong>${(store.sessions || []).filter(s => s.status === "planted").length}</strong>
           </p>
         </div>
         <div class="focus-controls">
-          <button type="button" class="button button-primary" data-action="toggle-timer">${timer.running ? "Pause Timer" : "Start Focus Timer"}</button>
-          <button type="button" class="hero-btn" data-action="log-15m">+15m Quick Log</button>
-          <button type="button" class="hero-btn" data-action="reset-timer">Reset Clock</button>
+          <button type="button" class="button button-primary" style="background:#22c55e;color:#052012" data-action="toggle-timer">${timer.running ? "Pause Tree" : "🌱 Plant Pomodoro"}</button>
+          <a class="hero-btn" href="#focus">Open Focus Forest &amp; Charts →</a>
         </div>
       </div>
     </div>
@@ -1136,6 +1239,12 @@ function renderTopicModalContent(topic) {
   const videos = TOPIC_VIDEOS[topic.id] || [];
   const extras = topic.extraResources || [];
   const isPinned = store.plan.pinnedIds.includes(topic.id);
+  const analytics = computeForestAnalytics({
+    sessions: store.sessions,
+    topicMap: TOPIC_MAP,
+    monthOffset: 0,
+  });
+  const tStat = analytics.topicStats.get(topic.id) || { today: 0, week: 0, month: 0, total: rec.minutes || 0, trees: 0 };
   const reviewCaption = rec.due
     ? isDue(topic.id)
       ? "Review is due now!"
@@ -1149,7 +1258,7 @@ function renderTopicModalContent(topic) {
           <span class="subject-badge">${escapeHtml(topic.subject)}</span>
           <span class="priority ${topic.tier}">${PRIORITY_LABELS[topic.tier]}</span>
           <span class="badge-chip track">${escapeHtml(TRACK_BADGES[topic.track] || topic.track)}</span>
-          <span class="badge-chip time">Est. ${formatDuration(topic.estMinutes)} · Logged ${formatDuration(rec.minutes)}</span>
+          <span class="badge-chip time">Week: ${formatDuration(tStat.week)} · Month: ${formatDuration(tStat.month)} · Total: ${formatDuration(Math.max(rec.minutes || 0, tStat.total))}</span>
         </div>
         <h2 id="topic-title">${escapeHtml(topic.title)}</h2>
       </div>
@@ -1396,58 +1505,528 @@ function openPlanModal() {
 }
 
 // ============================================================================
-// FOCUS TIMER HELPERS
+// VIEW 2.5: FOREST POMODORO GROVE & WEEKLY / MONTHLY TIME ANALYTICS (#focus)
+// ============================================================================
+function renderFocusForestView() {
+  const prefs = store.forestPrefs;
+  const analytics = computeForestAnalytics({
+    sessions: store.sessions,
+    topicMap: TOPIC_MAP,
+    monthOffset: prefs.monthOffset,
+  });
+
+  const isBreak = timer.mode !== "focus";
+  const elapsed = Math.max(0, timer.targetSeconds - timer.remainingSeconds);
+  const pct = timer.targetSeconds > 0 ? Math.min(100, Math.round((elapsed / timer.targetSeconds) * 100)) : 0;
+  const stageInfo = stageForProgress(pct, isBreak);
+  const activeTopic = timer.topicId ? TOPIC_MAP.get(timer.topicId) : null;
+  const activeTuf = activeTopic ? TUF_TOPIC_LINKS[activeTopic.id] : null;
+  const activeVids = activeTopic ? TOPIC_VIDEOS[activeTopic.id] || [] : [];
+  const activeLink = activeTopic ? primaryLinkForTopic(activeTopic) : null;
+
+  // Topic dropdown options grouped by Phase & Subject
+  const p1Groups = PHASE1_SUBJECTS.map(([subj]) => {
+    const list = PHASE1_TOPICS.filter(t => t.subject === subj);
+    return `<optgroup label="Phase 1 · ${escapeHtml(subj)}">${list
+      .map(t => `<option value="${t.id}"${t.id === timer.topicId ? " selected" : ""}>${escapeHtml(t.title)}</option>`)
+      .join("")}</optgroup>`;
+  }).join("");
+  const p2Groups = PHASE2_SUBJECTS.map(([subj]) => {
+    const list = PHASE2_TOPICS.filter(t => t.subject === subj);
+    return `<optgroup label="Phase 2 · ${escapeHtml(subj)}">${list
+      .map(t => `<option value="${t.id}"${t.id === timer.topicId ? " selected" : ""}>${escapeHtml(t.title)}</option>`)
+      .join("")}</optgroup>`;
+  }).join("");
+
+  // Meadow trees for selected scope (Week vs Month)
+  const meadowSource = prefs.meadowScope === "month" ? analytics.monthSessions : analytics.weekSessions;
+  const meadowTrees = meadowSource.filter(s => s.status === "planted" || s.status === "withered");
+
+  // Weekly 7-day bar max
+  const maxWeekDay = Math.max(60, ...analytics.weekDays.map(d => d.minutes));
+
+  // Investment breakdown list
+  const scopeKey = prefs.investScope; // "week" | "month" | "total"
+  const rankedTopics = [...analytics.topicStats.values()]
+    .filter(row => row[scopeKey] > 0)
+    .sort((a, b) => b[scopeKey] - a[scopeKey]);
+  const maxTopicMins = Math.max(1, rankedTopics[0]?.[scopeKey] || 1);
+
+  const weekDiff = analytics.weekMinutes - analytics.prevWeekMinutes;
+  const weekDiffLabel =
+    analytics.prevWeekMinutes === 0
+      ? "7-day rolling window"
+      : weekDiff >= 0
+        ? `+${formatDuration(weekDiff)} vs prior 7d`
+        : `-${formatDuration(Math.abs(weekDiff))} vs prior 7d`;
+
+  return `
+    <section class="page-intro">
+      <h1>Forest Pomodoro &amp; Time Investment Studio</h1>
+      <p>Plant a tree when you start reading or watching a topic. Stay focused until the Pomodoro finishes so your tree blooms in your Forest, and track every hour invested across topics—weekly and monthly.</p>
+    </section>
+
+    <div class="forest-grid-top">
+      <section class="forest-pod${timer.running ? " is-running" : ""}" id="forest-pod" aria-label="Pomodoro timer">
+        <div class="forest-mode-pills" role="group" aria-label="Pomodoro mode">
+          <button type="button" class="forest-mode-btn" data-pomo-mode="focus" aria-pressed="${timer.mode === "focus"}">🌱 Focus</button>
+          <button type="button" class="forest-mode-btn" data-pomo-mode="short-break" aria-pressed="${timer.mode === "short-break"}">☕ Short Break (5m)</button>
+          <button type="button" class="forest-mode-btn" data-pomo-mode="long-break" aria-pressed="${timer.mode === "long-break"}">🌤️ Long Break (15m)</button>
+        </div>
+
+        <div class="species-picker" role="group" aria-label="Choose tree species">
+          ${Object.values(TREE_SPECIES)
+            .map(
+              sp =>
+                `<button type="button" class="species-btn" data-set-species="${sp.id}" aria-pressed="${prefs.species === sp.id}" ${timer.running ? "disabled" : ""}>${sp.badge} ${escapeHtml(sp.name)}</button>`
+            )
+            .join("")}
+        </div>
+
+        <div class="forest-ring-wrap" id="forest-ring-wrap" style="--tree-pct:${pct}%">
+          <div class="forest-ring-inner" id="forest-tree-mount">
+            ${renderTreeSvg({ speciesId: prefs.species, stage: stageInfo.index, size: 164 })}
+          </div>
+        </div>
+
+        <div class="forest-clock" id="forest-clock">${formatClock(timer.remainingSeconds)}</div>
+        <p class="forest-stage-caption" id="forest-stage-caption">
+          ${escapeHtml(stageInfo.label)} · Cycle ${(timer.cycleCount % 4) + 1} of 4
+        </p>
+
+        ${
+          timer.mode === "focus"
+            ? `<div class="forest-presets" role="group" aria-label="Pomodoro duration">
+                 ${POMODORO_PRESETS.map(
+                   p =>
+                     `<button type="button" class="preset-btn" data-set-pomo-mins="${p.minutes}" aria-pressed="${prefs.focusMinutes === p.minutes}" ${timer.running ? "disabled" : ""}>${escapeHtml(p.label)}</button>`
+                 ).join("")}
+               </div>`
+            : ""
+        }
+
+        <div class="forest-topic-picker">
+          <select id="forest-topic-select" aria-label="Topic you are studying">
+            <option value="">General Study / Review Session</option>
+            ${p1Groups}
+            ${p2Groups}
+          </select>
+        </div>
+
+        <div class="forest-actions">
+          <button type="button" class="btn-plant" data-action="toggle-timer">
+            ${
+              timer.running
+                ? "⏸ Pause Session"
+                : elapsed > 0
+                  ? "▶ Resume Growing"
+                  : timer.mode === "focus"
+                    ? "🌱 Plant Tree (Start)"
+                    : "☕ Start Break"
+            }
+          </button>
+          ${
+            elapsed > 0 || timer.running
+              ? `<button type="button" class="btn-wither" data-action="wither-reset">${timer.mode === "focus" ? "🥀 Give Up" : "↺ Reset Break"}</button>`
+              : `<button type="button" class="btn-forest-ghost" data-action="log-25m">+25m Log Offline</button>`
+          }
+        </div>
+      </section>
+
+      <section class="card" aria-label="Active reading companion">
+        ${
+          activeTopic
+            ? `
+              <div class="detail-badges">
+                <span class="subject-badge">${escapeHtml(activeTopic.subject)}</span>
+                <span class="priority ${activeTopic.tier}">${PRIORITY_LABELS[activeTopic.tier]}</span>
+                <span class="badge-chip time">Invested: ${formatDuration(analytics.topicStats.get(activeTopic.id)?.total || getRecord(activeTopic.id).minutes)}</span>
+              </div>
+              <h2 style="margin:4px 0 6px">${escapeHtml(activeTopic.title)}</h2>
+              <p class="card-sub">${escapeHtml(activeTopic.summary)}</p>
+
+              <div class="tuf-button-row">
+                ${activeLink ? `<a class="direct-open-btn" href="${escapeHtml(activeLink.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(activeLink.buttonText)}</a>` : ""}
+                ${activeVids.map(v => `<a class="video-open-btn" href="${escapeHtml(v.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(v.shortLabel)} ↗</a>`).join("")}
+                <button type="button" class="button quiz-button" data-open-quiz="${activeTopic.id}">Take Quiz</button>
+              </div>
+
+              ${
+                activeTuf?.read?.length
+                  ? `<div class="tuf-read-box" style="margin-top:8px">
+                       <strong>What to Read / Solve on TUF While Your Tree Grows:</strong>
+                       <ul>${activeTuf.read.map(r => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
+                     </div>`
+                  : ""
+              }
+
+              <div class="recall" style="margin-top:10px">
+                <h3>Self-Test Prompt After This Pomodoro</h3>
+                <p style="margin-bottom:0">${escapeHtml(activeTopic.prompt)}</p>
+              </div>
+
+              <div style="margin-top:12px">
+                <label class="notes-label" for="forest-quick-notes">Session Notes for ${escapeHtml(activeTopic.title)}</label>
+                <textarea id="forest-quick-notes" data-notes-for="${activeTopic.id}" rows="3" maxlength="4000" placeholder="Capture formulas, invariants, edge cases, or lecture notes while studying...">${escapeHtml(getRecord(activeTopic.id).notes)}</textarea>
+              </div>
+            `
+            : `
+              <h2>Companion Study Desk</h2>
+              <p class="card-sub">Choose any topic in the dropdown on the left (or click <strong>🌱 Pomodoro</strong> on any row in the <a href="#topics" style="color:var(--blue);font-weight:600">Syllabus Hub</a>) to pin its direct TakeUForward sheet, YouTube lecture, reading checklist, and notes right beside your growing tree.</p>
+              <div class="tier-box" style="background:#f8fafc">
+                <h3 style="margin:0 0 6px;font-size:0.95rem">How the Forest Pomodoro Flow Works</h3>
+                <ul style="margin:0;padding-left:18px;font-size:0.84rem;color:var(--ink-soft)">
+                  <li><strong>Pick your topic &amp; tree species:</strong> 25m for focused recall/problems, 45m–60m for TUF modules or one-shot video lectures, 90m for Phase 2 research papers.</li>
+                  <li><strong>Stay focused until 00:00:</strong> Your seed grows from sprout → sapling → lush canopy → full bloom in your weekly &amp; monthly Forest meadow.</li>
+                  <li><strong>Every minute counts:</strong> Focused minutes automatically sync to that topic's weekly, monthly, and all-time investment charts below.</li>
+                </ul>
+              </div>
+            `
+        }
+      </section>
+    </div>
+
+    <div class="stats-kpi-grid" aria-label="Study time summary">
+      <div class="kpi-card">
+        <span>Today (${escapeHtml(analytics.today)})</span>
+        <strong>${formatDuration(analytics.todayMinutes)}</strong>
+        <small>${analytics.weekSessions.filter(s => s.date === analytics.today && s.status === "planted").length} tree(s) planted today</small>
+      </div>
+      <div class="kpi-card">
+        <span>This Week (Last 7 Days)</span>
+        <strong>${formatDuration(analytics.weekMinutes)}</strong>
+        <small>${escapeHtml(weekDiffLabel)} · Avg ${formatDuration(Math.round(analytics.weekMinutes / 7))}/day</small>
+      </div>
+      <div class="kpi-card">
+        <span>${escapeHtml(analytics.monthLabel)}</span>
+        <strong>${formatDuration(analytics.monthMinutes)}</strong>
+        <small>${analytics.activeDaysInMonth} active study day(s) this month</small>
+      </div>
+      <div class="kpi-card">
+        <span>All-Time &amp; Streak</span>
+        <strong>${formatDuration(Math.max(totalStudiedMinutes(), analytics.allTimeMinutes))}</strong>
+        <small>${analytics.streak} day streak · ${analytics.plantedTotal} healthy tree(s)</small>
+      </div>
+    </div>
+
+    <section class="card" style="margin-bottom:20px" aria-label="Forest meadow">
+      <div class="study-heading">
+        <div>
+          <h2>🌲 Your Grown Forest (${meadowTrees.filter(s => s.status === "planted").length} healthy${meadowTrees.some(s => s.status === "withered") ? ` · ${meadowTrees.filter(s => s.status === "withered").length} withered` : ""})</h2>
+          <p class="card-sub" style="margin:2px 0 0">Every completed Pomodoro plants a permanent tree tagged with the exact topic you studied.</p>
+        </div>
+        <div class="segmented" role="group" aria-label="Forest meadow period">
+          <button type="button" data-meadow-scope="week" aria-pressed="${prefs.meadowScope === "week"}">This Week</button>
+          <button type="button" data-meadow-scope="month" aria-pressed="${prefs.meadowScope === "month"}">${escapeHtml(analytics.monthLabel)}</button>
+        </div>
+      </div>
+      ${
+        meadowTrees.length
+          ? `<div class="meadow-patch">
+               ${meadowTrees
+                 .map(s => {
+                   const tName = s.topicId && TOPIC_MAP.has(s.topicId) ? TOPIC_MAP.get(s.topicId).title : "General Study";
+                   const tip = `${s.status === "withered" ? "Withered" : `${s.minutes}m`} · ${tName} (${s.date})`;
+                   return `<div class="meadow-tree-tile" title="${escapeHtml(tip)}">
+                     ${renderTreeSvg({ speciesId: s.species, stage: 4, withered: s.status === "withered", size: 50 })}
+                     <small>${s.status === "withered" ? "Withered" : `${s.minutes}m`}</small>
+                   </div>`;
+                 })
+                 .join("")}
+             </div>`
+          : `<div class="meadow-patch" style="justify-content:center;align-items:center;text-align:center">
+               <p style="margin:0;color:#14532d;font-size:0.88rem;font-weight:600">🌱 Your meadow is ready—complete your first Pomodoro above to plant your first tree here!</p>
+             </div>`
+      }
+    </section>
+
+    <div class="analytics-two-col">
+      <section class="card" aria-label="Weekly study chart">
+        <h2>Weekly Focus (Last 7 Days)</h2>
+        <p class="card-sub">Daily focused time invested over the past 7 days (${formatDuration(analytics.weekMinutes)} total).</p>
+        <div class="week-bars">
+          ${analytics.weekDays
+            .map(d => {
+              const heightPct = d.minutes > 0 ? Math.max(8, Math.round((d.minutes / maxWeekDay) * 100)) : 3;
+              return `<div class="week-bar-col${d.isToday ? " is-today" : ""}" title="${d.iso}: ${formatDuration(d.minutes)}">
+                <span class="week-bar-val">${d.minutes ? formatDuration(d.minutes) : "—"}</span>
+                <div class="week-bar-track">
+                  <div class="week-bar-fill" style="height:${heightPct}%"></div>
+                </div>
+                <span class="week-bar-day">${escapeHtml(d.dayShort)} ${d.dayNum}</span>
+              </div>`;
+            })
+            .join("")}
+        </div>
+      </section>
+
+      <section class="card" aria-label="Monthly calendar heatmap">
+        <div class="study-heading" style="margin-bottom:6px">
+          <h2>Monthly Consistency · ${escapeHtml(analytics.monthLabel)}</h2>
+          <div class="expand-actions">
+            <button type="button" class="button button-outline button-sm" data-month-shift="-1" aria-label="Previous month">◀ Prev</button>
+            ${prefs.monthOffset !== 0 ? `<button type="button" class="button button-outline button-sm" data-month-shift="reset">Today</button>` : ""}
+            <button type="button" class="button button-outline button-sm" data-month-shift="1" aria-label="Next month">Next ▶</button>
+          </div>
+        </div>
+        <p class="card-sub">${formatDuration(analytics.monthMinutes)} invested across ${analytics.activeDaysInMonth} active day(s).</p>
+        <div class="month-cal-weekdays">
+          <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+        </div>
+        <div class="month-cal-grid">
+          ${Array.from({ length: analytics.firstWeekday }, () => `<div class="cal-cell empty-pad"></div>`).join("")}
+          ${analytics.monthDays
+            .map(
+              c =>
+                `<div class="cal-cell lvl-${c.level}${c.isToday ? " is-today" : ""}" title="${c.iso}: ${formatDuration(c.minutes)}">
+                   <span>${c.day}</span>
+                   ${c.minutes ? `<small>${formatDuration(c.minutes)}</small>` : ""}
+                 </div>`
+            )
+            .join("")}
+        </div>
+      </section>
+    </div>
+
+    <section class="card" aria-label="Time invested by topic">
+      <div class="study-heading">
+        <div>
+          <h2>Time Invested Per Topic</h2>
+          <p class="card-sub" style="margin:2px 0 0">See exactly where your weekly, monthly, and total study hours went.</p>
+        </div>
+        <div class="segmented" role="group" aria-label="Investment breakdown period">
+          <button type="button" data-invest-scope="week" aria-pressed="${scopeKey === "week"}">This Week</button>
+          <button type="button" data-invest-scope="month" aria-pressed="${scopeKey === "month"}">${escapeHtml(analytics.monthLabel)}</button>
+          <button type="button" data-invest-scope="total" aria-pressed="${scopeKey === "total"}">All-Time</button>
+        </div>
+      </div>
+
+      ${
+        rankedTopics.length
+          ? `<div class="invest-list">
+               ${rankedTopics
+                 .map(item => {
+                   const val = item[scopeKey];
+                   const barPct = Math.max(4, Math.round((val / maxTopicMins) * 100));
+                   const isRealTopic = item.id !== "__general__" && TOPIC_MAP.has(item.id);
+                   return `<div class="invest-row">
+                     <div>
+                       ${
+                         isRealTopic
+                           ? `<button type="button" class="topic-title-button" data-open-topic="${item.id}">${escapeHtml(item.title)}</button>`
+                           : `<strong>${escapeHtml(item.title)}</strong>`
+                       }
+                       <small style="display:block;color:var(--muted);font-size:0.74rem">${escapeHtml(item.subject)}${item.trees ? ` · ${item.trees} 🌲` : ""}</small>
+                     </div>
+                     <div class="invest-bar-bg"><div class="invest-bar-fill" style="width:${barPct}%"></div></div>
+                     <strong style="font-variant-numeric:tabular-nums">${formatDuration(val)}</strong>
+                     ${
+                       isRealTopic
+                         ? `<button type="button" class="pomodoro-chip-btn" data-focus-topic="${item.id}">🌱 Focus</button>`
+                         : `<span></span>`
+                     }
+                   </div>`;
+                 })
+                 .join("")}
+             </div>`
+          : `<div class="empty">
+               <p style="margin:0">No study minutes logged in this period yet. Start a Pomodoro above or log a study block on any topic!</p>
+             </div>`
+      }
+    </section>
+  `;
+}
+
+// ============================================================================
+// FOREST POMODORO TIMER & SESSION RECORDING ENGINE
 // ============================================================================
 function formatClock(sec) {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
+  const safe = Math.max(0, Math.round(sec || 0));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function flushTimerMinutes() {
-  const wholeMinutes = Math.floor(timer.unbankedSeconds / 60);
-  if (wholeMinutes <= 0) return;
-  timer.unbankedSeconds -= wholeMinutes * 60;
-  if (timer.topicId && TOPIC_MAP.has(timer.topicId)) {
-    const rec = getRecord(timer.topicId);
-    setRecord(timer.topicId, { minutes: (rec.minutes || 0) + wholeMinutes });
-  } else {
-    store.generalMinutes = (store.generalMinutes || 0) + wholeMinutes;
-    saveStore();
+function recordStudyMinutes(topicId, addedMinutes, { sessionId = null, species = store.forestPrefs.species, status = "logged" } = {}) {
+  const mins = Math.max(0, Math.round(addedMinutes || 0));
+  if (mins <= 0 && status !== "withered" && status !== "planted") return null;
+
+  const validTopicId = topicId && TOPIC_MAP.has(topicId) ? topicId : null;
+  if (mins > 0) {
+    if (validTopicId) {
+      const rec = getRecord(validTopicId);
+      store.progress[validTopicId] = { ...rec, minutes: (rec.minutes || 0) + mins };
+    } else {
+      store.generalMinutes = (store.generalMinutes || 0) + mins;
+    }
   }
+
+  let session = sessionId ? store.sessions.find(s => s.id === sessionId) : null;
+  if (session) {
+    session.minutes += mins;
+    session.topicId = validTopicId;
+    session.species = species;
+    if (status) session.status = status;
+  } else {
+    session = {
+      id: sessionId || `s_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      ts: Date.now(),
+      date: dhakaISODate(),
+      topicId: validTopicId,
+      minutes: mins,
+      species,
+      status,
+    };
+    store.sessions.push(session);
+  }
+  saveStore();
+  return session.id;
+}
+
+function flushTimerMinutes(finalStatus = null) {
+  if (timer.mode !== "focus") {
+    timer.unbankedSeconds = 0;
+    return;
+  }
+  const wholeMinutes = Math.floor(timer.unbankedSeconds / 60);
+  if (wholeMinutes > 0 || finalStatus === "planted") {
+    timer.unbankedSeconds -= wholeMinutes * 60;
+    timer.activeSessionId = recordStudyMinutes(timer.topicId, wholeMinutes, {
+      sessionId: timer.activeSessionId,
+      species: store.forestPrefs.species,
+      status: finalStatus || "active",
+    });
+  } else if (finalStatus && timer.activeSessionId) {
+    const existing = store.sessions.find(s => s.id === timer.activeSessionId);
+    if (existing) {
+      existing.status = finalStatus;
+      saveStore();
+    }
+  }
+}
+
+function setPomodoroMode(mode, customFocusMins = null) {
+  if (timer.running) {
+    clearInterval(timer.intervalId);
+    timer.intervalId = null;
+    timer.running = false;
+    flushTimerMinutes("logged");
+  }
+  timer.mode = mode;
+  timer.unbankedSeconds = 0;
+  timer.activeSessionId = null;
+
+  if (mode === "focus") {
+    const mins = customFocusMins || store.forestPrefs.focusMinutes || 25;
+    store.forestPrefs.focusMinutes = mins;
+    saveStore();
+    timer.targetSeconds = mins * 60;
+    timer.remainingSeconds = mins * 60;
+  } else if (mode === "short-break") {
+    timer.targetSeconds = BREAK_PRESETS[0].minutes * 60;
+    timer.remainingSeconds = timer.targetSeconds;
+  } else {
+    timer.targetSeconds = BREAK_PRESETS[1].minutes * 60;
+    timer.remainingSeconds = timer.targetSeconds;
+  }
+  updateTimerUI();
 }
 
 function toggleTimer(forceStartTopicId = undefined) {
   if (forceStartTopicId !== undefined) {
-    flushTimerMinutes();
-    timer.topicId = forceStartTopicId;
-    timer.elapsedSeconds = 0;
+    if (timer.running) {
+      clearInterval(timer.intervalId);
+      timer.intervalId = null;
+      timer.running = false;
+      flushTimerMinutes("logged");
+    }
+    timer.topicId = forceStartTopicId || null;
+    timer.mode = "focus";
+    timer.targetSeconds = (store.forestPrefs.focusMinutes || 25) * 60;
+    timer.remainingSeconds = timer.targetSeconds;
     timer.unbankedSeconds = 0;
-    if (!timer.running) startTimerLoop();
-    updateTimerUI();
-    showToast(`Focus timer started on "${TOPIC_MAP.get(forceStartTopicId)?.title}"`);
+    timer.activeSessionId = null;
+    startTimerLoop();
+    location.hash = "#focus";
+    render();
+    const tName = timer.topicId ? TOPIC_MAP.get(timer.topicId)?.title : "General Study";
+    showToast(`🌱 Planted ${TREE_SPECIES[store.forestPrefs.species].name} for "${tName}"!`);
     return;
   }
+
   if (timer.running) {
     clearInterval(timer.intervalId);
     timer.intervalId = null;
     timer.running = false;
     flushTimerMinutes();
+    updateTimerUI();
+    if (parseRoute().view === "focus" || parseRoute().view === "planner") render();
   } else {
+    if (timer.remainingSeconds <= 0) {
+      setPomodoroMode(timer.mode);
+    }
     startTimerLoop();
+    if (parseRoute().view === "focus" || parseRoute().view === "planner") render();
   }
-  updateTimerUI();
+}
+
+function completePomodoroSession() {
+  clearInterval(timer.intervalId);
+  timer.intervalId = null;
+  timer.running = false;
+
+  if (timer.mode === "focus") {
+    // Credit any final partial minute needed so full Pomodoro duration is banked accurately
+    const sessionSoFar = timer.activeSessionId
+      ? store.sessions.find(s => s.id === timer.activeSessionId)?.minutes || 0
+      : 0;
+    const expectedMins = Math.round(timer.targetSeconds / 60);
+    const remainderMins = Math.max(0, expectedMins - sessionSoFar);
+    timer.unbankedSeconds = 0;
+    timer.activeSessionId = recordStudyMinutes(timer.topicId, remainderMins, {
+      sessionId: timer.activeSessionId,
+      species: store.forestPrefs.species,
+      status: "planted",
+    });
+    timer.activeSessionId = null;
+    timer.cycleCount += 1;
+    playForestChime();
+    const nextBreak = timer.cycleCount % 4 === 0 ? "long-break" : "short-break";
+    setPomodoroMode(nextBreak);
+    showToast(
+      nextBreak === "long-break"
+        ? "🌸 4th Pomodoro complete! Tree planted—enjoy a 15m Long Break!"
+        : "🌲 Pomodoro complete! Your tree is planted in your Forest—take a 5m break."
+    );
+  } else {
+    playForestChime();
+    setPomodoroMode("focus");
+    showToast("☀️ Break finished! Ready to plant your next Focus tree.");
+  }
+  render();
 }
 
 function startTimerLoop() {
   clearInterval(timer.intervalId);
   timer.running = true;
+  if (timer.mode === "focus" && !timer.activeSessionId) {
+    timer.activeSessionId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  updateTimerUI();
+
   timer.intervalId = setInterval(() => {
-    timer.elapsedSeconds += 1;
-    timer.unbankedSeconds += 1;
-    if (timer.unbankedSeconds >= 60) {
-      flushTimerMinutes();
-      document.querySelector("#total-time-pill").textContent = `${formatDuration(totalStudiedMinutes())} studied`;
+    timer.remainingSeconds = Math.max(0, timer.remainingSeconds - 1);
+    if (timer.mode === "focus") {
+      timer.unbankedSeconds += 1;
+      if (timer.unbankedSeconds >= 60) {
+        flushTimerMinutes("active");
+        const pill = document.querySelector("#total-time-pill");
+        if (pill) pill.textContent = `${formatDuration(totalStudiedMinutes())} studied`;
+      }
+    }
+    if (timer.remainingSeconds <= 0) {
+      completePomodoroSession();
+      return;
     }
     updateTimerUI();
   }, 1000);
@@ -1459,14 +2038,39 @@ function updateTimerUI() {
   const toggleBtn = document.querySelector("#timer-toggle-btn");
   const label = document.querySelector("#timer-topic-label");
   const plannerClock = document.querySelector("#planner-clock");
+  const forestClock = document.querySelector("#forest-clock");
+  const forestRing = document.querySelector("#forest-ring-wrap");
+  const forestTreeMount = document.querySelector("#forest-tree-mount");
+  const forestCaption = document.querySelector("#forest-stage-caption");
+  const forestPod = document.querySelector("#forest-pod");
 
-  if (readout) readout.textContent = formatClock(timer.elapsedSeconds);
-  if (plannerClock) plannerClock.textContent = formatClock(timer.elapsedSeconds);
+  const clockStr = formatClock(timer.remainingSeconds);
+  if (readout) readout.textContent = clockStr;
+  if (plannerClock) plannerClock.textContent = clockStr;
+  if (forestClock) forestClock.textContent = clockStr;
   if (dot) dot.classList.toggle("running", timer.running);
-  if (toggleBtn) toggleBtn.textContent = timer.running ? "Pause" : "Start";
+  if (forestPod) forestPod.classList.toggle("is-running", timer.running);
+  if (toggleBtn) toggleBtn.textContent = timer.running ? "Pause" : "Plant";
+
+  const sp = TREE_SPECIES[store.forestPrefs.species] || TREE_SPECIES.pine;
   if (label) {
     const t = timer.topicId ? TOPIC_MAP.get(timer.topicId) : null;
-    label.textContent = t ? `Focusing: ${t.title}` : "Focus timer · General study";
+    label.textContent = t ? `${sp.badge} ${t.title}` : `${sp.badge} ${sp.name} · Ready`;
+  }
+
+  if (forestRing && forestTreeMount && forestCaption) {
+    const isBreak = timer.mode !== "focus";
+    const elapsed = Math.max(0, timer.targetSeconds - timer.remainingSeconds);
+    const pct = timer.targetSeconds > 0 ? Math.min(100, Math.round((elapsed / timer.targetSeconds) * 100)) : 0;
+    const stage = stageForProgress(pct, isBreak);
+    forestRing.style.setProperty("--tree-pct", `${pct}%`);
+    const prevStage = forestTreeMount.dataset.stage;
+    const nextStageKey = `${sp.id}:${stage.index}`;
+    if (prevStage !== nextStageKey) {
+      forestTreeMount.dataset.stage = nextStageKey;
+      forestTreeMount.innerHTML = renderTreeSvg({ speciesId: sp.id, stage: stage.index, size: 164 });
+    }
+    forestCaption.textContent = `${stage.label} · Cycle ${(timer.cycleCount % 4) + 1} of 4`;
   }
 }
 
@@ -1479,6 +2083,7 @@ function render() {
 
   if (view === "topics") mainEl.innerHTML = renderTopicsView(track);
   else if (view === "planner") mainEl.innerHTML = renderPlannerView();
+  else if (view === "focus") mainEl.innerHTML = renderFocusForestView();
   else if (view === "guide") mainEl.innerHTML = renderGuideView();
   else if (view === "review") mainEl.innerHTML = renderReviewView();
   else if (view === "resources") mainEl.innerHTML = renderResourcesView();
@@ -1539,14 +2144,66 @@ document.addEventListener("click", e => {
     if (newPhase === "phase1" || newPhase === "phase2") {
       store.activePhase = newPhase;
       saveStore();
-      if (parseRoute().view !== "topics") {
-        location.hash = "#topics";
-      } else {
-        location.hash = "#topics";
-        render();
-      }
+      location.hash = "#topics";
+      render();
       toggleMobileNav(false);
     }
+    return;
+  }
+
+  // Pomodoro mode pills
+  const modeBtn = target.closest("[data-pomo-mode]");
+  if (modeBtn) {
+    setPomodoroMode(modeBtn.dataset.pomoMode);
+    render();
+    return;
+  }
+
+  // Tree species selector
+  const speciesBtn = target.closest("[data-set-species]");
+  if (speciesBtn && !timer.running) {
+    const sp = speciesBtn.dataset.setSpecies;
+    if (Object.hasOwn(TREE_SPECIES, sp)) {
+      store.forestPrefs.species = sp;
+      saveStore();
+      render();
+    }
+    return;
+  }
+
+  // Pomodoro preset minutes
+  const presetBtn = target.closest("[data-set-pomo-mins]");
+  if (presetBtn && !timer.running) {
+    setPomodoroMode("focus", Number(presetBtn.dataset.setPomoMins));
+    render();
+    return;
+  }
+
+  // Forest meadow scope (week / month)
+  const meadowBtn = target.closest("[data-meadow-scope]");
+  if (meadowBtn) {
+    store.forestPrefs.meadowScope = meadowBtn.dataset.meadowScope === "month" ? "month" : "week";
+    saveStore();
+    render();
+    return;
+  }
+
+  // Investment breakdown scope (week / month / total)
+  const investBtn = target.closest("[data-invest-scope]");
+  if (investBtn) {
+    store.forestPrefs.investScope = investBtn.dataset.investScope;
+    saveStore();
+    render();
+    return;
+  }
+
+  // Monthly calendar navigation
+  const monthBtn = target.closest("[data-month-shift]");
+  if (monthBtn) {
+    const val = monthBtn.dataset.monthShift;
+    store.forestPrefs.monthOffset = val === "reset" ? 0 : store.forestPrefs.monthOffset + Number(val);
+    saveStore();
+    render();
     return;
   }
 
@@ -1564,20 +2221,19 @@ document.addEventListener("click", e => {
     return;
   }
 
-  // Start focus timer on specific topic
+  // Start focus Pomodoro on specific topic
   const focusBtn = target.closest("[data-focus-topic]");
   if (focusBtn) {
+    if (topicDialog.open) topicDialog.close();
     toggleTimer(focusBtn.dataset.focusTopic);
-    if (parseRoute().view === "planner") render();
     return;
   }
 
-  // Quick +15m log on specific topic
+  // Quick +15m log on specific topic (inside Topic Details)
   const log15TopicBtn = target.closest("[data-log-topic-15m]");
   if (log15TopicBtn) {
     const tid = log15TopicBtn.dataset.logTopic15m;
-    const rec = getRecord(tid);
-    setRecord(tid, { minutes: (rec.minutes || 0) + 15 });
+    recordStudyMinutes(tid, 15, { status: "logged" });
     render();
     if (topicDialog.open && activeModalTopicId === tid) {
       renderTopicModalContent(TOPIC_MAP.get(tid));
@@ -1692,24 +2348,32 @@ document.addEventListener("click", e => {
       rebalancePlanFromToday();
     } else if (act === "toggle-timer") {
       toggleTimer();
-      if (parseRoute().view === "planner") render();
-    } else if (act === "log-15m") {
-      if (timer.topicId && TOPIC_MAP.has(timer.topicId)) {
-        const r = getRecord(timer.topicId);
-        setRecord(timer.topicId, { minutes: (r.minutes || 0) + 15 });
-      } else {
-        store.generalMinutes = (store.generalMinutes || 0) + 15;
-        saveStore();
-      }
+    } else if (act === "log-25m") {
+      recordStudyMinutes(timer.topicId, 25, {
+        species: store.forestPrefs.species,
+        status: "planted",
+      });
       render();
-      showToast("Added +15m of focused study time!");
-    } else if (act === "reset-timer") {
-      if (timer.running) toggleTimer();
-      flushTimerMinutes();
-      timer.elapsedSeconds = 0;
-      timer.unbankedSeconds = 0;
-      updateTimerUI();
-      if (parseRoute().view === "planner") render();
+      showToast("🌲 Planted a 25m offline study tree in your Forest!");
+    } else if (act === "wither-reset") {
+      if (timer.mode === "focus" && actionEl.dataset.confirmWither !== "yes") {
+        actionEl.dataset.confirmWither = "yes";
+        actionEl.textContent = "🥀 Confirm Give Up?";
+        return;
+      }
+      clearInterval(timer.intervalId);
+      timer.intervalId = null;
+      timer.running = false;
+      if (timer.mode === "focus") {
+        flushTimerMinutes("logged");
+        recordStudyMinutes(timer.topicId, 0, {
+          species: store.forestPrefs.species,
+          status: "withered",
+        });
+        showToast("Tree withered—take a breath and plant a fresh one when ready.");
+      }
+      setPomodoroMode(timer.mode);
+      render();
     } else if (act === "close-backup") {
       backupDialog.close();
     } else if (act === "export-backup") {
@@ -1718,10 +2382,12 @@ document.addEventListener("click", e => {
       document.querySelector("#backup-file-input").click();
     } else if (act === "reset-all-progress") {
       if (actionEl.dataset.confirmReset === "yes") {
+        clearInterval(timer.intervalId);
+        timer.intervalId = null;
+        timer.running = false;
         localStorage.removeItem(STORAGE_KEY);
         store = loadStore();
-        timer.elapsedSeconds = 0;
-        timer.unbankedSeconds = 0;
+        setPomodoroMode("focus", 25);
         actionEl.dataset.confirmReset = "";
         actionEl.textContent = "Reset Local Data";
         backupDialog.close();
@@ -1744,7 +2410,6 @@ document.addEventListener("click", e => {
 // Sidebar mini timer button & backup topbar button
 document.querySelector("#timer-toggle-btn").addEventListener("click", () => {
   toggleTimer();
-  if (parseRoute().view === "planner") render();
 });
 
 document.querySelector("#backup-button").addEventListener("click", () => {
@@ -1765,9 +2430,17 @@ navShade.addEventListener("click", () => toggleMobileNav(false));
   });
 });
 
-// Change events (checkboxes, status filters, modal selects, backup import)
+// Change events (checkboxes, status filters, Forest topic picker, modal selects, backup import)
 document.addEventListener("change", e => {
   const target = e.target;
+
+  if (target.id === "forest-topic-select") {
+    if (timer.running) flushTimerMinutes("logged");
+    timer.topicId = target.value || null;
+    timer.activeSessionId = null;
+    render();
+    return;
+  }
 
   if (target.matches("[data-check]")) {
     const id = target.dataset.check;
@@ -1796,7 +2469,7 @@ document.addEventListener("change", e => {
   }
 });
 
-// Input events (live search & auto-saving notes)
+// Input events (live search & auto-saving notes in modal or Forest desk)
 document.addEventListener("input", e => {
   const target = e.target;
   if (target.id === "topic-search") {
@@ -1807,6 +2480,10 @@ document.addEventListener("input", e => {
   }
   if (target.id === "topic-notes" && activeModalTopicId) {
     setRecord(activeModalTopicId, { notes: target.value.slice(0, 4000) });
+    return;
+  }
+  if (target.id === "forest-quick-notes" && target.dataset.notesFor) {
+    setRecord(target.dataset.notesFor, { notes: target.value.slice(0, 4000) });
   }
 });
 
@@ -1872,6 +2549,8 @@ function exportBackup() {
     exportedAt: new Date().toISOString(),
     activePhase: store.activePhase,
     generalMinutes: store.generalMinutes,
+    forestPrefs: store.forestPrefs,
+    sessions: store.sessions,
     plan: store.plan,
     progress: store.progress,
   };
@@ -1897,6 +2576,13 @@ async function importBackupFile(file) {
     store.progress = { ...store.progress, ...importedProgress };
     if (parsed.version === 2) {
       if (parsed.plan) store.plan = sanitizePlan(parsed.plan);
+      if (parsed.forestPrefs) store.forestPrefs = sanitizeForestPrefs(parsed.forestPrefs);
+      if (Array.isArray(parsed.sessions)) {
+        const seenIds = new Set(store.sessions.map(s => s.id));
+        for (const s of sanitizeSessions(parsed.sessions)) {
+          if (!seenIds.has(s.id)) store.sessions.push(s);
+        }
+      }
       if (parsed.activePhase === "phase1" || parsed.activePhase === "phase2") {
         store.activePhase = parsed.activePhase;
       }

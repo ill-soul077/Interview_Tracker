@@ -6,7 +6,7 @@
   <meta name="description" content="Structured Interview Prep (SWE & BD CSE Lecturer) + AI/ML & Cybersecurity Research Studio with verified auto-opened TakeUForward deep-links, Planly sprint scheduler, and spaced repetition.">
   <meta name="theme-color" content="#0f172a">
   <title>CS Prep &amp; Research Studio</title>
-  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./style.css?v=5">
 </head>
 <body>
   <div class="shell">
@@ -43,6 +43,11 @@
             <span>Planly Sprints</span>
             <span class="nav-pill subtle" id="today-badge" hidden>0</span>
           </a>
+          <a href="#focus" data-page="focus">
+            <span class="nav-ico" aria-hidden="true">🌲</span>
+            <span>Focus Forest</span>
+            <span class="nav-pill subtle" id="trees-badge" hidden>0</span>
+          </a>
           <a href="#guide" data-page="guide">
             <span class="nav-ico" aria-hidden="true">★</span>
             <span>What Matters Most</span>
@@ -65,10 +70,10 @@
         <div class="timer-mini" id="sidebar-timer">
           <div class="timer-mini-head">
             <span class="timer-dot" id="timer-dot"></span>
-            <strong id="timer-readout">00:00</strong>
-            <button type="button" class="mini-btn" id="timer-toggle-btn">Start</button>
+            <a href="#focus" id="timer-readout" title="Open Focus Forest">25:00</a>
+            <button type="button" class="mini-btn" id="timer-toggle-btn">Plant</button>
           </div>
-          <small id="timer-topic-label">Focus timer · Select any topic or start general study</small>
+          <small id="timer-topic-label">🌲 Alpine Pine · Select topic or start</small>
         </div>
         <div class="save-indicator">
           <span class="save-dot"></span>
@@ -122,6 +127,6 @@
 
   <div class="toast" id="notice" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./app.js?v=4"></script>
+  <script type="module" src="./app.js?v=5"></script>
 </body>
 </html>
