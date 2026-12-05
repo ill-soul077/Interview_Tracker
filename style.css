@@ -1109,6 +1109,41 @@ button {
   border-color: var(--blue);
 }
 
+.video-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fff1f3;
+  color: #be123c;
+  border: 1px solid #fecdd3;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.video-open-btn:hover {
+  background: #be123c;
+  color: #ffffff;
+  border-color: #be123c;
+}
+
+.video-links-box {
+  background: #fff8f9;
+  border: 1px solid #fecdd3;
+  border-radius: 9px;
+  padding: 10px 13px;
+  margin-bottom: 10px;
+  font-size: 0.82rem;
+}
+
+.video-links-box strong {
+  display: block;
+  color: #be123c;
+  font-size: 0.8rem;
+}
+
 .alt-open-btn {
   display: inline-flex;
   align-items: center;

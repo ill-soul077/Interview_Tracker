@@ -1,8 +1,9 @@
-import { SHEETS, TUF_TOPIC_LINKS, openUrl } from "./data/tuf-links.js?v=3";
-import { PHASE1_TOPICS, PHASE1_SUBJECTS, PHASE1_CURRICULUM, PRIORITY_LABELS } from "./data/syllabus-phase1.js?v=3";
-import { PHASE2_TOPICS, PHASE2_SUBJECTS } from "./data/syllabus-phase2.js?v=3";
-import { IMPORTANCE_GUIDE } from "./data/importance-guide.js?v=3";
-import { QUIZ_BANK } from "./data/quiz-bank.js?v=3";
+import { SHEETS, TUF_TOPIC_LINKS, openUrl } from "./data/tuf-links.js?v=4";
+import { PHASE1_TOPICS, PHASE1_SUBJECTS, PHASE1_CURRICULUM, PRIORITY_LABELS } from "./data/syllabus-phase1.js?v=4";
+import { PHASE2_TOPICS, PHASE2_SUBJECTS } from "./data/syllabus-phase2.js?v=4";
+import { IMPORTANCE_GUIDE } from "./data/importance-guide.js?v=4";
+import { QUIZ_BANK } from "./data/quiz-bank.js?v=4";
+import { PLAYLIST_URL, PLAYLIST_VIDEOS, TOPIC_VIDEOS } from "./data/video-links.js?v=4";
 
 const STORAGE_KEY = "prep-research-studio.v1";
 const INTERVALS = [1, 7, 21, 45];
@@ -148,9 +149,11 @@ function formatDuration(mins) {
 const SEARCH_INDEX = new Map(
   ALL_TOPICS.map(t => {
     const tuf = TUF_TOPIC_LINKS[t.id];
+    const vids = TOPIC_VIDEOS[t.id] || [];
     const linkTitles = [
       ...(tuf ? [tuf.primary[0], ...tuf.alt.map(a => a[0]), ...(tuf.read || [])] : []),
       ...(t.extraResources || []).map(r => r[0]),
+      ...vids.map(v => `${v.title} ${v.channel}`),
     ];
     return [
       t.id,
@@ -536,6 +539,12 @@ function renderTopicRow(topic, { reviewing = false } = {}) {
       ? `<a class="alt-open-btn" href="${escapeHtml(linkInfo.alt[0][1])}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(linkInfo.alt[0][0])}">Alt Sheet ↗</a>`
       : "";
 
+  const videos = TOPIC_VIDEOS[topic.id] || [];
+  const quickVideoHtml =
+    !reviewing && videos.length
+      ? `<a class="video-open-btn" href="${escapeHtml(videos[0].url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(`${videos[0].title} · ${videos[0].channel}`)}">${escapeHtml(videos[0].shortLabel)}</a>`
+      : "";
+
   const tuf = TUF_TOPIC_LINKS[topic.id];
   const tufReadInline =
     !reviewing && tuf?.read?.length
@@ -564,6 +573,7 @@ function renderTopicRow(topic, { reviewing = false } = {}) {
                     ? `<a class="direct-open-btn" href="${escapeHtml(linkInfo.href)}" target="_blank" rel="noopener noreferrer" title="Opens directly: ${escapeHtml(linkInfo.fullLabel)}">${escapeHtml(linkInfo.buttonText)}</a>`
                     : ""
                 }
+                ${quickVideoHtml}
                 ${quickAltHtml}
                 <button type="button" class="text-button" data-open-topic="${topic.id}">Details</button>`
           }
@@ -880,6 +890,7 @@ function renderSprintTaskItem(topic) {
   const rec = getRecord(topic.id);
   const link = primaryLinkForTopic(topic);
   const tuf = TUF_TOPIC_LINKS[topic.id];
+  const videos = TOPIC_VIDEOS[topic.id] || [];
   return `<li class="day-task${rec.status === "learned" ? " is-learned" : ""}">
     <div class="day-task-top">
       <input class="topic-check" type="checkbox" data-check="${topic.id}"${rec.status === "learned" ? " checked" : ""} aria-label="Mark ${escapeHtml(topic.title)} learned">
@@ -895,6 +906,7 @@ function renderSprintTaskItem(topic) {
     </div>
     <div class="day-task-actions">
       ${link ? `<a class="direct-open-btn" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(link.fullLabel)}">${escapeHtml(link.buttonText)}</a>` : ""}
+      ${videos.length ? `<a class="video-open-btn" href="${escapeHtml(videos[0].url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(videos[0].title)}">${escapeHtml(videos[0].shortLabel)}</a>` : ""}
       <button type="button" class="alt-open-btn" data-focus-topic="${topic.id}">◷ Focus</button>
       <button type="button" class="alt-open-btn" data-open-quiz="${topic.id}">${rec.best !== null ? `Quiz ${rec.best}/2` : "Quiz"}</button>
     </div>
@@ -1071,10 +1083,23 @@ function renderResourcesView() {
     }
   }
 
+  const playlistCards = Object.values(PLAYLIST_VIDEOS).map(v => [
+    `${v.title} · ${v.channel}`,
+    v.url,
+  ]);
+
   return `
     <section class="page-intro">
       <h1>Direct Study &amp; Research Resources Hub</h1>
-      <p>Every link below takes you straight to the official TakeUForward sheet (pre-expanded), university course notes, or open-access AI/ML and Cybersecurity research portals—no middleman checklists.</p>
+      <p>Every link below takes you straight to your saved YouTube lectures, official TakeUForward sheets (pre-expanded), university course notes, or open-access AI/ML and Cybersecurity research portals.</p>
+    </section>
+
+    <section class="topic-group">
+      <div class="study-heading">
+        <h2>Your YouTube Viva &amp; One-Shot Lectures (12 Videos)</h2>
+        <a class="video-open-btn" href="${escapeHtml(PLAYLIST_URL)}" target="_blank" rel="noopener noreferrer">▶ Open Full YouTube Playlist ↗</a>
+      </div>
+      <div class="resource-grid">${playlistCards.map(renderResourceCard).join("")}</div>
     </section>
 
     <section class="topic-group">
@@ -1108,6 +1133,7 @@ function openTopicModal(id) {
 function renderTopicModalContent(topic) {
   const rec = getRecord(topic.id);
   const tuf = TUF_TOPIC_LINKS[topic.id];
+  const videos = TOPIC_VIDEOS[topic.id] || [];
   const extras = topic.extraResources || [];
   const isPinned = store.plan.pinnedIds.includes(topic.id);
   const reviewCaption = rec.due
@@ -1153,6 +1179,21 @@ function renderTopicModalContent(topic) {
                     </div>`
                  : ""
              }`
+          : ""
+      }
+      ${
+        videos.length
+          ? `<div class="video-links-box">
+               <strong>Saved Playlist Videos (Watch Lecture When You Prefer):</strong>
+               <div class="tuf-button-row" style="margin:6px 0 0">
+                 ${videos
+                   .map(
+                     v =>
+                       `<a class="video-open-btn" href="${escapeHtml(v.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(v.title)} · ${escapeHtml(v.channel)} ↗</a>`
+                   )
+                   .join("")}
+               </div>
+             </div>`
           : ""
       }
       ${
