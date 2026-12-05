@@ -302,7 +302,7 @@ export const PHASE2_TOPICS = [
     "Define forward secrecy in key exchange, and state the three core properties (completeness, soundness, zero-knowledge) of an interactive proof.",
     [
       ["Boneh & Shoup · Public-Key & Signatures Chapters", "https://toc.cryptobook.us/"],
-      ["ZKProof Community Reference", "https://zkproof.org/reference/"],
+      ["Berkeley ZK Proofs MOOC (zk-learning)", "https://zk-learning.org/"],
     ]
   ),
   topic(

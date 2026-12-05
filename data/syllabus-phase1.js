@@ -263,7 +263,7 @@ const EXTRA_LINKS = {
   "control-flow": [["Python Official Tutorial · Control Flow", "https://docs.python.org/3/tutorial/controlflow.html"]],
   "language-collections": [["Java Collections Trail", "https://dev.java/learn/api/collections-framework/"]],
   "oop-principles": [["Java OOP Concepts · dev.java", "https://dev.java/learn/oop/"]],
-  "oop-java": [["Interfaces & Inheritance · dev.java", "https://dev.java/learn/interfaces-and-inheritance/"]],
+  "oop-java": [["Interfaces · dev.java", "https://dev.java/learn/interfaces/"], ["Inheritance · dev.java", "https://dev.java/learn/inheritance/"]],
   "solid": [["Refactoring.Guru · Design Patterns", "https://refactoring.guru/design-patterns"]],
   "auth-safety": [["OWASP Authentication Cheat Sheet", "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"]],
   "crypto-basics": [["MDN Web Security & TLS", "https://developer.mozilla.org/en-US/docs/Web/Security"]],

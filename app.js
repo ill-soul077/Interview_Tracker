@@ -2014,23 +2014,41 @@ function startTimerLoop() {
   }
   updateTimerUI();
 
-  timer.intervalId = setInterval(() => {
-    timer.remainingSeconds = Math.max(0, timer.remainingSeconds - 1);
-    if (timer.mode === "focus") {
-      timer.unbankedSeconds += 1;
-      if (timer.unbankedSeconds >= 60) {
-        flushTimerMinutes("active");
-        const pill = document.querySelector("#total-time-pill");
-        if (pill) pill.textContent = `${formatDuration(totalStudiedMinutes())} studied`;
-      }
-    }
-    if (timer.remainingSeconds <= 0) {
-      completePomodoroSession();
-      return;
-    }
-    updateTimerUI();
-  }, 1000);
+  // Timestamp-based ticking: browsers throttle timers in background tabs (you will be reading
+  // TUF / watching a lecture in another tab), so we measure real elapsed wall-clock time
+  // instead of trusting that setInterval fired exactly once per second.
+  timer.lastTickTs = Date.now();
+  timer.intervalId = setInterval(tickTimer, 1000);
 }
+
+function tickTimer() {
+  if (!timer.running) return;
+  const now = Date.now();
+  const delta = Math.floor((now - timer.lastTickTs) / 1000);
+  if (delta < 1) return;
+  timer.lastTickTs += delta * 1000;
+
+  const counted = Math.min(delta, timer.remainingSeconds);
+  timer.remainingSeconds = Math.max(0, timer.remainingSeconds - delta);
+  if (timer.mode === "focus") {
+    timer.unbankedSeconds += counted;
+    if (timer.unbankedSeconds >= 60) {
+      flushTimerMinutes("active");
+      const pill = document.querySelector("#total-time-pill");
+      if (pill) pill.textContent = `${formatDuration(totalStudiedMinutes())} studied`;
+    }
+  }
+  if (timer.remainingSeconds <= 0) {
+    completePomodoroSession();
+    return;
+  }
+  updateTimerUI();
+}
+
+// Catch up immediately when you switch back to this tab
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && timer.running) tickTimer();
+});
 
 function updateTimerUI() {
   const readout = document.querySelector("#timer-readout");
