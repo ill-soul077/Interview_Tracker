@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Structured Interview Prep (SWE & BD CSE Lecturer) + AI/ML & Cybersecurity Research Studio with verified auto-opened TakeUForward deep-links, Planly sprint scheduler, and spaced repetition.">
+  <meta name="theme-color" content="#0f172a">
+  <title>CS Prep &amp; Research Studio</title>
+  <link rel="stylesheet" href="./style.css?v=3">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Study workspace">
+      <div class="sidebar-top">
+        <a class="brand" href="#topics">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>
+            <strong>Prep &amp; Research</strong>
+            <small>INTERVIEW · RESEARCH STUDIO</small>
+          </span>
+        </a>
+
+        <div class="phase-switcher" role="group" aria-label="Learning phase">
+          <button type="button" class="phase-btn" data-set-phase="phase1" aria-pressed="true">
+            <span class="phase-kicker">Phase 1</span>
+            <strong>Interview Prep</strong>
+            <small id="phase1-pct">0%</small>
+          </button>
+          <button type="button" class="phase-btn" data-set-phase="phase2" aria-pressed="false">
+            <span class="phase-kicker">Phase 2</span>
+            <strong>Research Lab</strong>
+            <small id="phase2-pct">0%</small>
+          </button>
+        </div>
+
+        <nav class="side-nav" aria-label="Main views">
+          <a href="#topics" data-page="topics" aria-current="page">
+            <span class="nav-ico" aria-hidden="true">▤</span>
+            <span>Syllabus Hub</span>
+          </a>
+          <a href="#planner" data-page="planner">
+            <span class="nav-ico" aria-hidden="true">◷</span>
+            <span>Planly Sprints</span>
+            <span class="nav-pill subtle" id="today-badge" hidden>0</span>
+          </a>
+          <a href="#guide" data-page="guide">
+            <span class="nav-ico" aria-hidden="true">★</span>
+            <span>What Matters Most</span>
+          </a>
+          <a href="#review" data-page="review">
+            <span class="nav-ico" aria-hidden="true">↻</span>
+            <span>Review Queue</span>
+            <span class="nav-pill alert" id="review-badge" hidden>0</span>
+          </a>
+          <a href="#resources" data-page="resources">
+            <span class="nav-ico" aria-hidden="true">↗</span>
+            <span>Resources Hub</span>
+          </a>
+        </nav>
+
+        <nav class="track-nav" id="sidebar-tracks" aria-label="Study tracks"></nav>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="timer-mini" id="sidebar-timer">
+          <div class="timer-mini-head">
+            <span class="timer-dot" id="timer-dot"></span>
+            <strong id="timer-readout">00:00</strong>
+            <button type="button" class="mini-btn" id="timer-toggle-btn">Start</button>
+          </div>
+          <small id="timer-topic-label">Focus timer · Select any topic or start general study</small>
+        </div>
+        <div class="save-indicator">
+          <span class="save-dot"></span>
+          <span id="save-label">Saved locally · Zero account lock-in</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="nav-shade" id="nav-shade" hidden></div>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-button menu-button" id="menu-button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
+          <div class="breadcrumb">
+            <span class="crumb-phase" id="top-phase">Phase 1 · Interview Prep</span>
+            <span class="crumb-sep">/</span>
+            <strong id="top-title">Syllabus Hub</strong>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="logged-pill" id="total-time-pill" title="Total focused study time logged">0h 0m studied</span>
+          <button type="button" class="button button-outline" id="backup-button">Progress backup</button>
+        </div>
+      </header>
+
+      <main id="main" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <dialog class="dialog topic-dialog" id="topic-dialog" aria-labelledby="topic-title"></dialog>
+  <dialog class="dialog quiz-dialog" id="quiz-dialog" aria-labelledby="quiz-title"></dialog>
+  <dialog class="dialog plan-dialog" id="plan-dialog" aria-labelledby="plan-title"></dialog>
+  <dialog class="dialog backup-dialog" id="backup-dialog" aria-labelledby="backup-title">
+    <div class="dialog-head">
+      <div>
+        <p class="dialog-kicker">Local-First Storage</p>
+        <h2 id="backup-title">Progress &amp; Schedule Backup</h2>
+      </div>
+      <button type="button" class="close" data-action="close-backup" aria-label="Close">×</button>
+    </div>
+    <p class="dialog-lead">All learned topics, spaced-repetition intervals, personal notes, quiz scores, logged study minutes, and Planly sprint settings stay saved in your browser. Export a JSON snapshot anytime or import an existing backup (including backups from your previous CS Study Tracker).</p>
+    <div class="backup-actions">
+      <button type="button" class="button button-primary" data-action="export-backup">Export JSON Backup</button>
+      <button type="button" class="button button-outline" data-action="import-backup">Import Backup File</button>
+      <button type="button" class="button button-outline" data-action="reset-all-progress">Reset Local Data</button>
+      <input type="file" id="backup-file-input" accept="application/json,.json" hidden>
+    </div>
+    <p id="backup-status" class="backup-status" role="status"></p>
+  </dialog>
+
+  <div class="toast" id="notice" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./app.js?v=3"></script>
+</body>
+</html>
